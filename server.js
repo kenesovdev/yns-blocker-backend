@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
-const db = require('./db');
+const { initDb, getDb, saveDb } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -28,6 +28,28 @@ function generateKey() {
   return result;
 }
 
+function queryOne(sql, params = []) {
+  const db = getDb();
+  const stmt = db.prepare(sql);
+  stmt.bind(params);
+  if (stmt.step()) {
+    const cols = stmt.getColumnNames();
+    const values = stmt.get();
+    const row = {};
+    cols.forEach((col, i) => { row[col] = values[i]; });
+    stmt.free();
+    return row;
+  }
+  stmt.free();
+  return null;
+}
+
+function queryRun(sql, params = []) {
+  const db = getDb();
+  db.run(sql, params);
+  saveDb();
+}
+
 app.post('/api/activate', (req, res) => {
   try {
     const { key, deviceId } = req.body;
@@ -36,7 +58,7 @@ app.post('/api/activate', (req, res) => {
     }
 
     const keyHash = hashKey(key);
-    const existing = db.prepare('SELECT * FROM activations WHERE key_hash = ?').get(keyHash);
+    const existing = queryOne('SELECT * FROM activations WHERE key_hash = ?', [keyHash]);
 
     if (!existing) {
       return res.json({ valid: false, error: 'invalid_key' });
@@ -47,8 +69,7 @@ app.post('/api/activate', (req, res) => {
     }
 
     const now = Date.now();
-    db.prepare('UPDATE activations SET device_id = ?, activated_at = ?, used = 1 WHERE key_hash = ?')
-      .run(deviceId, now, keyHash);
+    queryRun('UPDATE activations SET device_id = ?, activated_at = ?, used = 1 WHERE key_hash = ?', [deviceId, now, keyHash]);
 
     res.json({ valid: true, expiresAt: existing.expires_at });
   } catch (e) {
@@ -64,7 +85,7 @@ app.post('/api/validate', (req, res) => {
       return res.json({ valid: false, error: 'missing_device_id' });
     }
 
-    const activation = db.prepare('SELECT * FROM activations WHERE device_id = ? AND used = 1').get(deviceId);
+    const activation = queryOne('SELECT * FROM activations WHERE device_id = ? AND used = 1', [deviceId]);
 
     if (!activation) {
       return res.json({ valid: false, error: 'not_found' });
@@ -94,18 +115,12 @@ app.post('/admin/generate', (req, res) => {
     const expiresAt = Date.now() + months * 30 * 24 * 60 * 60 * 1000;
 
     const keys = [];
-    const insert = db.prepare('INSERT OR IGNORE INTO activations (key_hash, expires_at) VALUES (?, ?)');
-
-    const tx = db.transaction(() => {
-      for (let i = 0; i < count; i++) {
-        const key = generateKey();
-        const keyHash = hashKey(key);
-        insert.run(keyHash, expiresAt);
-        keys.push(key);
-      }
-    });
-
-    tx();
+    for (let i = 0; i < count; i++) {
+      const key = generateKey();
+      const keyHash = hashKey(key);
+      queryRun('INSERT OR IGNORE INTO activations (key_hash, expires_at) VALUES (?, ?)', [keyHash, expiresAt]);
+      keys.push(key);
+    }
 
     res.json({ keys, expiresAt, count: keys.length });
   } catch (e) {
@@ -118,6 +133,11 @@ app.get('/health', (req, res) => {
   res.json({ status: 'healthy' });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on port ${PORT}`);
+initDb().then(() => {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}).catch(err => {
+  console.error('Failed to initialize database:', err);
+  process.exit(1);
 });
