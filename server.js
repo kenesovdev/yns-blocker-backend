@@ -16,16 +16,13 @@ function hashKey(key) {
 }
 
 function generateKey() {
-  const uuid = crypto.randomUUID();
-  const hmac = crypto.createHmac('sha256', MASTER_SECRET).update(uuid).digest();
-  const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-  let num = BigInt('0x' + hmac.toString('hex'));
-  let result = '';
-  for (let i = 0; i < 10; i++) {
-    result = chars[Number(num % 62n)] + result;
-    num /= 62n;
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const bytes = crypto.randomBytes(15);
+  let buf = '';
+  for (let i = 0; i < 15; i++) {
+    buf += chars[bytes[i] % chars.length];
   }
-  return result;
+  return buf.slice(0, 5) + '-' + buf.slice(5, 10) + '-' + buf.slice(10, 15);
 }
 
 function queryOne(sql, params = []) {
