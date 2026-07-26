@@ -25,9 +25,12 @@ async function initDb() {
         device_id TEXT,
         activated_at INTEGER,
         expires_at INTEGER,
+        duration_ms INTEGER DEFAULT 2592000000,
         used INTEGER DEFAULT 0
       )
     `);
+
+    try { db.run("ALTER TABLE activations ADD COLUMN duration_ms INTEGER DEFAULT 2592000000"); } catch (e) {}
 
     saveDb();
   })();

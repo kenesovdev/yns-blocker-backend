@@ -69,9 +69,11 @@ app.post('/api/activate', (req, res) => {
     }
 
     const now = Date.now();
-    queryRun('UPDATE activations SET device_id = ?, activated_at = ?, used = 1 WHERE key_hash = ?', [deviceId, now, keyHash]);
+    const durationMs = existing.duration_ms || 2592000000;
+    const expiresAt = now + durationMs;
+    queryRun('UPDATE activations SET device_id = ?, activated_at = ?, used = 1, expires_at = ? WHERE key_hash = ?', [deviceId, now, expiresAt, keyHash]);
 
-    res.json({ valid: true, expiresAt: existing.expires_at });
+    res.json({ valid: true, expiresAt });
   } catch (e) {
     console.error('Activate error:', e);
     res.status(500).json({ valid: false, error: 'server_error' });
@@ -118,7 +120,8 @@ app.post('/admin/generate', (req, res) => {
     for (let i = 0; i < count; i++) {
       const key = generateKey();
       const keyHash = hashKey(key);
-      queryRun('INSERT OR IGNORE INTO activations (key_hash, expires_at) VALUES (?, ?)', [keyHash, expiresAt]);
+      const durationMs = months * 30 * 24 * 60 * 60 * 1000;
+      queryRun('INSERT OR IGNORE INTO activations (key_hash, expires_at, duration_ms) VALUES (?, ?, ?)', [keyHash, expiresAt, durationMs]);
       keys.push(key);
     }
 
