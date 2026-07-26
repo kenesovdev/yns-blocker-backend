@@ -10,6 +10,7 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'admin_token_change_me';
 
 app.use(cors());
 app.use(express.json());
+app.use(express.static('public'));
 
 function hashKey(key) {
   return crypto.createHash('sha256').update(key).digest('hex');
