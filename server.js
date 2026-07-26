@@ -69,8 +69,7 @@ app.post('/api/activate', (req, res) => {
     }
 
     const now = Date.now();
-    const durationMs = existing.duration_ms || 2592000000;
-    const expiresAt = now + durationMs;
+    const expiresAt = existing.duration_ms ? now + existing.duration_ms : existing.expires_at;
     queryRun('UPDATE activations SET device_id = ?, activated_at = ?, used = 1, expires_at = ? WHERE key_hash = ?', [deviceId, now, expiresAt, keyHash]);
 
     res.json({ valid: true, expiresAt });
