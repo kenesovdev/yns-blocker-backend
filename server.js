@@ -224,6 +224,57 @@ app.post('/admin/kick', (req, res) => {
   res.json({ kicked: true });
 });
 
+app.get('/admin/keys-list', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const db = getDb();
+  const stmt = db.prepare('SELECT id, key_hash, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC');
+  const keys = [];
+  const now = Date.now();
+  while (stmt.step()) {
+    const row = stmt.getAsObject();
+    row.days_remaining = row.expires_at ? Math.max(0, Math.floor((row.expires_at - now) / 86400000)) : null;
+    row.status = !row.used ? 'unused' : (now >= row.expires_at ? 'expired' : 'active');
+    row.activated_at_date = row.activated_at ? new Date(row.activated_at).toISOString() : null;
+    row.expires_at_date = row.expires_at ? new Date(row.expires_at).toISOString() : null;
+    keys.push(row);
+  }
+  stmt.free();
+  res.json({ keys });
+});
+
+app.post('/admin/deactivate', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const { key } = req.body;
+  if (!key) return res.json({ error: 'missing_key' });
+  queryRun('UPDATE activations SET used = 0, device_id = NULL, activated_at = NULL, expires_at = NULL WHERE key_hash = ?', [hashKey(key)]);
+  res.json({ deactivated: true });
+});
+
+app.post('/admin/reactivate', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const { key, deviceId } = req.body;
+  if (!key) return res.json({ error: 'missing_key' });
+  const now = Date.now();
+  const existing = queryOne('SELECT duration_ms FROM activations WHERE key_hash = ?', [hashKey(key)]);
+  if (!existing) return res.json({ error: 'key_not_found' });
+  const duration = existing.duration_ms || 7776000000;
+  const expiresAt = now + duration;
+  queryRun('UPDATE activations SET used = 1, device_id = ?, activated_at = ?, expires_at = ? WHERE key_hash = ?', [deviceId || 'manual', now, expiresAt, hashKey(key)]);
+  res.json({ reactivated: true, expiresAt });
+});
+
+app.post('/admin/expire-key', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const { key } = req.body;
+  if (!key) return res.json({ error: 'missing_key' });
+  queryRun('UPDATE activations SET expires_at = ? WHERE key_hash = ?', [Date.now() - 1, hashKey(key)]);
+  res.json({ expired: true });
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'healthy' });
 });
