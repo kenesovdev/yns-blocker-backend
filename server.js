@@ -3,6 +3,13 @@ const cors = require('cors');
 const crypto = require('crypto');
 const { initDb, getDb, saveDb } = require('./db');
 
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception (server keeps running):', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection (server keeps running):', reason);
+});
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 const MASTER_SECRET = process.env.MASTER_SECRET || 'yns_blocker_secret_change_me';
@@ -47,11 +54,33 @@ function queryRun(sql, params = []) {
   saveDb();
 }
 
+function isDeviceBlocked(deviceId) {
+  const row = queryOne('SELECT * FROM blocked_devices WHERE device_id = ?', [deviceId]);
+  return !!row;
+}
+
+function queryCount(sql, params = []) {
+  const db = getDb();
+  const stmt = db.prepare(sql);
+  stmt.bind(params);
+  if (stmt.step()) {
+    const row = stmt.getAsObject();
+    stmt.free();
+    return row;
+  }
+  stmt.free();
+  return { cnt: 0 };
+}
+
 app.post('/api/activate', (req, res) => {
   try {
     const { key, deviceId } = req.body;
     if (!key || !deviceId) {
       return res.json({ valid: false, error: 'missing_fields' });
+    }
+
+    if (isDeviceBlocked(deviceId)) {
+      return res.json({ valid: false, error: 'device_blocked' });
     }
 
     const keyHash = hashKey(key);
@@ -83,6 +112,10 @@ app.post('/api/validate', (req, res) => {
       return res.json({ valid: false, error: 'missing_device_id' });
     }
 
+    if (isDeviceBlocked(deviceId)) {
+      return res.json({ valid: false, error: 'device_blocked' });
+    }
+
     const activation = queryOne('SELECT * FROM activations WHERE device_id = ? AND used = 1', [deviceId]);
 
     if (!activation) {
@@ -110,13 +143,13 @@ app.post('/admin/generate', (req, res) => {
 
     const count = req.body.count || 1;
     const months = req.body.months || 3;
-    const expiresAt = Date.now() + months * 30 * 24 * 60 * 60 * 1000;
+    const durationMs = req.body.duration_ms || (months * 30 * 24 * 60 * 60 * 1000);
+    const expiresAt = Date.now() + durationMs;
 
     const keys = [];
     for (let i = 0; i < count; i++) {
       const key = generateKey();
       const keyHash = hashKey(key);
-      const durationMs = months * 30 * 24 * 60 * 60 * 1000;
       queryRun('INSERT OR IGNORE INTO activations (key_hash, expires_at, duration_ms) VALUES (?, ?, ?)', [keyHash, expiresAt, durationMs]);
       keys.push(key);
     }
@@ -128,15 +161,94 @@ app.post('/admin/generate', (req, res) => {
   }
 });
 
+app.post('/admin/clear', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  queryRun('DELETE FROM activations', []);
+  res.json({ cleared: true });
+});
+
+app.get('/admin/keys', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const row = queryCount('SELECT COUNT(*) as cnt FROM activations', []);
+  res.json({ count: row.cnt });
+});
+
+app.get('/admin/activations', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const db = getDb();
+  const stmt = db.prepare('SELECT id, key_hash, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC LIMIT 100');
+  const list = [];
+  while (stmt.step()) list.push(stmt.getAsObject());
+  stmt.free();
+  res.json({ activations: list });
+});
+
+app.post('/admin/block-device', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const { deviceId } = req.body;
+  if (!deviceId) return res.json({ error: 'missing_device_id' });
+  queryRun('INSERT OR IGNORE INTO blocked_devices (device_id, blocked_at) VALUES (?, ?)', [deviceId, Date.now()]);
+  res.json({ blocked: true, deviceId });
+});
+
+app.post('/admin/unblock-device', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const { deviceId } = req.body;
+  if (!deviceId) return res.json({ error: 'missing_device_id' });
+  queryRun('DELETE FROM blocked_devices WHERE device_id = ?', [deviceId]);
+  res.json({ unblocked: true, deviceId });
+});
+
+app.get('/admin/blocked-devices', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const db = getDb();
+  const stmt = db.prepare('SELECT device_id, blocked_at FROM blocked_devices');
+  const devices = [];
+  while (stmt.step()) devices.push(stmt.getAsObject());
+  stmt.free();
+  res.json({ devices });
+});
+
+app.post('/admin/kick', (req, res) => {
+  const auth = req.headers.authorization;
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) return res.status(403).json({ error: 'forbidden' });
+  const { key } = req.body;
+  if (!key) return res.json({ error: 'missing_key' });
+  queryRun('DELETE FROM activations WHERE key_hash = ?', [hashKey(key)]);
+  res.json({ kicked: true });
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'healthy' });
 });
 
-initDb().then(() => {
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on port ${PORT}`);
-  });
-}).catch(err => {
-  console.error('Failed to initialize database:', err);
-  process.exit(1);
+app.use((err, req, res, next) => {
+  console.error('Unhandled route error:', err);
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'server_error' });
+  }
 });
+
+function startWithRetry(retriesLeft = 5, delayMs = 3000) {
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  }).catch(err => {
+    console.error('Failed to initialize database:', err);
+    if (retriesLeft > 0) {
+      console.log(`Retrying DB init in ${delayMs}ms (${retriesLeft} attempts left)...`);
+      setTimeout(() => startWithRetry(retriesLeft - 1, delayMs), delayMs);
+    } else {
+      console.error('Out of retries, exiting so the process manager can restart the container.');
+      process.exit(1);
+    }
+  });
+}
+
+startWithRetry();
