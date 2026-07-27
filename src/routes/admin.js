@@ -59,13 +59,14 @@ router.post('/generate', (req, res) => {
   try {
     const count = req.body.count || 1;
     const months = req.body.months || 3;
+    const comment = req.body.comment || '';
     const durationMs = req.body.duration_ms || (months * 30 * 24 * 60 * 60 * 1000);
     const expiresAt = Date.now() + durationMs;
     const keys = [];
     for (let i = 0; i < count; i++) {
       const key = generateKey();
-      queryRun('INSERT OR IGNORE INTO activations (key_hash, key_plain, expires_at, duration_ms) VALUES (?, ?, ?, ?)',
-        [hashKey(key), key, expiresAt, durationMs]);
+      queryRun('INSERT OR IGNORE INTO activations (key_hash, key_plain, comment, expires_at, duration_ms) VALUES (?, ?, ?, ?, ?)',
+        [hashKey(key), key, comment, expiresAt, durationMs]);
       keys.push(key);
     }
     res.json({ keys, expiresAt, count: keys.length });
@@ -81,12 +82,12 @@ router.get('/keys', (req, res) => {
 });
 
 router.get('/activations', (req, res) => {
-  const activations = queryAll('SELECT id, key_plain, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC LIMIT 100');
+  const activations = queryAll('SELECT id, key_plain, comment, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC LIMIT 100');
   res.json({ activations });
 });
 
 router.get('/keys-list', (req, res) => {
-  const keys = queryAll('SELECT id, key_plain, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC');
+  const keys = queryAll('SELECT id, key_plain, comment, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC');
   const now = Date.now();
   keys.forEach(row => {
     row.days_remaining = row.expires_at ? Math.max(0, Math.floor((row.expires_at - now) / 86400000)) : null;
@@ -147,6 +148,14 @@ router.post('/unblock-device', (req, res) => {
 router.get('/blocked-devices', (req, res) => {
   const devices = queryAll('SELECT * FROM blocked_devices');
   res.json({ devices });
+});
+
+router.post('/set-comment', (req, res) => {
+  const { key, key_hash, comment } = req.body;
+  const kh = key_hash || (key ? hashKey(key) : null);
+  if (!kh) return res.json({ error: 'missing_key' });
+  queryRun('UPDATE activations SET comment = ? WHERE key_hash = ?', [comment || '', kh]);
+  res.json({ updated: true });
 });
 
 router.post('/kick', (req, res) => {

@@ -32,6 +32,7 @@ async function initDb() {
     `);
     try { db.run("ALTER TABLE activations ADD COLUMN duration_ms INTEGER"); } catch (e) {}
     try { db.run("ALTER TABLE activations ADD COLUMN key_plain TEXT"); } catch (e) {}
+    try { db.run("ALTER TABLE activations ADD COLUMN comment TEXT"); } catch (e) {}
 
     db.run(`CREATE TABLE IF NOT EXISTS blocked_devices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
