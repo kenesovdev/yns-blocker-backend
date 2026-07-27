@@ -1,10 +1,48 @@
 const { Router } = require('express');
-const { adminAuth } = require('../middleware/auth');
 const { queryOne, queryRun, queryAll } = require('../models/db');
 const { hashKey, generateKey } = require('../utils/crypto');
+const path = require('path');
+const fs = require('fs');
 
 const router = Router();
-router.use(adminAuth);
+
+router.get('/', (req, res) => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'views', 'admin.html'), 'utf-8');
+  res.type('html').send(html);
+});
+
+router.use((req, res, next) => {
+  const auth = req.headers.authorization;
+  const token = process.env.ADMIN_TOKEN || 'admin_token_change_me';
+  if (!auth || auth !== `Bearer ${token}`) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
+  next();
+});
+
+router.get('/stats', (req, res) => {
+  try {
+    const total = queryOne('SELECT COUNT(*) as cnt FROM activations');
+    const used = queryOne('SELECT COUNT(*) as cnt FROM activations WHERE used = 1');
+    const active = queryAll('SELECT * FROM activations WHERE used = 1');
+    const now = Date.now();
+    const activeCount = active.filter(r => r.expires_at > now).length;
+    const devices = queryOne('SELECT COUNT(DISTINCT device_id) as cnt FROM activations WHERE device_id IS NOT NULL');
+    const blocked = queryOne('SELECT COUNT(*) as cnt FROM blocked_devices');
+    res.json({
+      total: total.cnt,
+      used: used.cnt,
+      active: activeCount,
+      expired: used.cnt - activeCount,
+      unused: total.cnt - used.cnt,
+      unique_devices: devices.cnt,
+      blocked_devices: blocked.cnt
+    });
+  } catch (e) {
+    console.error('Stats error:', e);
+    res.status(500).json({ error: 'server_error' });
+  }
+});
 
 router.post('/generate', (req, res) => {
   try {
@@ -13,14 +51,12 @@ router.post('/generate', (req, res) => {
     const durationMs = req.body.duration_ms || (months * 30 * 24 * 60 * 60 * 1000);
     const expiresAt = Date.now() + durationMs;
     const keys = [];
-
     for (let i = 0; i < count; i++) {
       const key = generateKey();
       queryRun('INSERT OR IGNORE INTO activations (key_hash, expires_at, duration_ms) VALUES (?, ?, ?)',
         [hashKey(key), expiresAt, durationMs]);
       keys.push(key);
     }
-
     res.json({ keys, expiresAt, count: keys.length });
   } catch (e) {
     console.error('Generate error:', e);
@@ -49,30 +85,32 @@ router.get('/keys-list', (req, res) => {
 });
 
 router.post('/deactivate', (req, res) => {
-  const { key } = req.body;
-  if (!key) return res.json({ error: 'missing_key' });
-  queryRun('UPDATE activations SET used = 0, device_id = NULL, activated_at = NULL, expires_at = NULL WHERE key_hash = ?',
-    [hashKey(key)]);
+  const { key, key_hash } = req.body;
+  const kh = key_hash || (key ? hashKey(key) : null);
+  if (!kh) return res.json({ error: 'missing_key' });
+  queryRun('UPDATE activations SET used = 0, device_id = NULL, activated_at = NULL, expires_at = NULL WHERE key_hash = ?', [kh]);
   res.json({ deactivated: true });
 });
 
 router.post('/reactivate', (req, res) => {
-  const { key, deviceId } = req.body;
-  if (!key) return res.json({ error: 'missing_key' });
-  const existing = queryOne('SELECT duration_ms FROM activations WHERE key_hash = ?', [hashKey(key)]);
+  const { key, key_hash, deviceId } = req.body;
+  const kh = key_hash || (key ? hashKey(key) : null);
+  if (!kh) return res.json({ error: 'missing_key' });
+  const existing = queryOne('SELECT duration_ms FROM activations WHERE key_hash = ?', [kh]);
   if (!existing) return res.json({ error: 'key_not_found' });
   const now = Date.now();
   const duration = existing.duration_ms || 7776000000;
   const expiresAt = now + duration;
   queryRun('UPDATE activations SET used = 1, device_id = ?, activated_at = ?, expires_at = ? WHERE key_hash = ?',
-    [deviceId || 'manual', now, expiresAt, hashKey(key)]);
+    [deviceId || 'manual', now, expiresAt, kh]);
   res.json({ reactivated: true, expiresAt });
 });
 
 router.post('/expire-key', (req, res) => {
-  const { key } = req.body;
-  if (!key) return res.json({ error: 'missing_key' });
-  queryRun('UPDATE activations SET expires_at = ? WHERE key_hash = ?', [Date.now() - 1, hashKey(key)]);
+  const { key, key_hash } = req.body;
+  const kh = key_hash || (key ? hashKey(key) : null);
+  if (!kh) return res.json({ error: 'missing_key' });
+  queryRun('UPDATE activations SET expires_at = ? WHERE key_hash = ?', [Date.now() - 1, kh]);
   res.json({ expired: true });
 });
 
@@ -101,9 +139,10 @@ router.get('/blocked-devices', (req, res) => {
 });
 
 router.post('/kick', (req, res) => {
-  const { key } = req.body;
-  if (!key) return res.json({ error: 'missing_key' });
-  queryRun('DELETE FROM activations WHERE key_hash = ?', [hashKey(key)]);
+  const { key, key_hash } = req.body;
+  const kh = key_hash || (key ? hashKey(key) : null);
+  if (!kh) return res.json({ error: 'missing_key' });
+  queryRun('DELETE FROM activations WHERE key_hash = ?', [kh]);
   res.json({ kicked: true });
 });
 
