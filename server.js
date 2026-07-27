@@ -236,6 +236,7 @@ app.use((err, req, res, next) => {
 });
 
 function startWithRetry(retriesLeft = 5, delayMs = 3000) {
+  initDb().then(() => {
     app.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running on port ${PORT}`);
     });
