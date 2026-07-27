@@ -80,7 +80,8 @@ tr:hover td { background: #2a2a2a; }
 <div id="loginPage" style="display:none">
   <div class="login-box card">
     <h1>🔐 Blocker Admin</h1>
-    <input id="tokenInput" type="password" placeholder="Admin Token">
+    <input id="loginUser" type="text" placeholder="Логин" value="admin" style="margin-bottom:8px">
+    <input id="loginPass" type="password" placeholder="Пароль">
     <button onclick="login()">Войти</button>
     <div class="error" id="loginError"></div>
   </div>
@@ -115,13 +116,28 @@ tr:hover td { background: #2a2a2a; }
 <script>
 let TOKEN = '';
 
-function login() {
-  const t = document.getElementById('tokenInput').value.trim();
-  if (!t) return;
-  TOKEN = t;
-  localStorage.setItem('admin_token', t);
+async function login() {
+  const u = document.getElementById('loginUser').value.trim();
+  const p = document.getElementById('loginPass').value.trim();
+  if (!u || !p) return;
   document.getElementById('loginError').textContent = '';
-  initApp();
+  try {
+    const res = await fetch('/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: u, password: p })
+    });
+    const data = await res.json();
+    if (data.token) {
+      TOKEN = data.token;
+      localStorage.setItem('admin_token', TOKEN);
+      initApp();
+    } else {
+      document.getElementById('loginError').textContent = 'Неверный логин или пароль';
+    }
+  } catch (e) {
+    document.getElementById('loginError').textContent = 'Ошибка соединения';
+  }
 }
 
 function logout() {
@@ -357,7 +373,13 @@ async function clearAll() {
 
 // Init
 const saved = localStorage.getItem('admin_token');
-if (saved) { TOKEN = saved; initApp(); } else { showLogin(); }
+if (saved) {
+  TOKEN = saved;
+  // Verify token is still valid
+  fetch('/admin/stats', { headers: { 'Authorization': 'Bearer ' + TOKEN } })
+    .then(r => { if (r.ok) initApp(); else showLogin(); })
+    .catch(() => showLogin());
+} else { showLogin(); }
 </script>
 </body>
 </html>

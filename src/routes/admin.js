@@ -6,15 +6,26 @@ const fs = require('fs');
 
 const router = Router();
 
+const ADMIN_USER = process.env.ADMIN_USERNAME || 'admin';
+const ADMIN_PASS = process.env.ADMIN_PASSWORD || process.env.ADMIN_TOKEN || 'admin_token_change_me';
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'admin_token_change_me';
+
 router.get('/', (req, res) => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'views', 'admin.html'), 'utf-8');
   res.type('html').send(html);
 });
 
+router.post('/login', (req, res) => {
+  const { username, password } = req.body;
+  if (username === ADMIN_USER && password === ADMIN_PASS) {
+    return res.json({ token: ADMIN_TOKEN });
+  }
+  res.status(401).json({ error: 'invalid_credentials' });
+});
+
 router.use((req, res, next) => {
   const auth = req.headers.authorization;
-  const token = process.env.ADMIN_TOKEN || 'admin_token_change_me';
-  if (!auth || auth !== `Bearer ${token}`) {
+  if (!auth || auth !== `Bearer ${ADMIN_TOKEN}`) {
     return res.status(403).json({ error: 'forbidden' });
   }
   next();
