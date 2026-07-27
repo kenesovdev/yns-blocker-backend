@@ -64,8 +64,8 @@ router.post('/generate', (req, res) => {
     const keys = [];
     for (let i = 0; i < count; i++) {
       const key = generateKey();
-      queryRun('INSERT OR IGNORE INTO activations (key_hash, expires_at, duration_ms) VALUES (?, ?, ?)',
-        [hashKey(key), expiresAt, durationMs]);
+      queryRun('INSERT OR IGNORE INTO activations (key_hash, key_plain, expires_at, duration_ms) VALUES (?, ?, ?, ?)',
+        [hashKey(key), key, expiresAt, durationMs]);
       keys.push(key);
     }
     res.json({ keys, expiresAt, count: keys.length });
@@ -81,12 +81,12 @@ router.get('/keys', (req, res) => {
 });
 
 router.get('/activations', (req, res) => {
-  const activations = queryAll('SELECT * FROM activations ORDER BY id DESC LIMIT 100');
+  const activations = queryAll('SELECT id, key_plain, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC LIMIT 100');
   res.json({ activations });
 });
 
 router.get('/keys-list', (req, res) => {
-  const keys = queryAll('SELECT * FROM activations ORDER BY id DESC');
+  const keys = queryAll('SELECT id, key_plain, device_id, activated_at, expires_at, duration_ms, used FROM activations ORDER BY id DESC');
   const now = Date.now();
   keys.forEach(row => {
     row.days_remaining = row.expires_at ? Math.max(0, Math.floor((row.expires_at - now) / 86400000)) : null;

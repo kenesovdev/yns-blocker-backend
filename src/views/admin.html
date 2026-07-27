@@ -198,14 +198,14 @@ async function loadKeys() {
   if (!data) return;
   const now = Date.now();
   let html = `<table><thead><tr>
-    <th>ID</th><th>Key Hash</th><th>Device</th><th>Статус</th><th>Дней осталось</th><th>Активирован</th><th>Истекает</th><th>Действия</th>
+    <th>ID</th><th>Ключ</th><th>Device</th><th>Статус</th><th>Дней осталось</th><th>Активирован</th><th>Истекает</th><th>Действия</th>
   </tr></thead><tbody>`;
   for (const k of data.keys) {
     const statusClass = k.status === 'active' ? 'active' : k.status === 'expired' ? 'expired' : 'unused';
     html += `<tr>
       <td>${k.id}</td>
-      <td title="${k.key_hash}">${k.key_hash.slice(0, 12)}...</td>
-      <td>${k.device_id ? k.device_id.slice(0, 16) + '...' : '-'}</td>
+      <td style="font-family:monospace;font-weight:600">${k.key_plain || '-'}</td>
+      <td style="font-size:11px">${k.device_id ? k.device_id.slice(0, 20) + '...' : '-'}</td>
       <td><span class="badge ${statusClass}">${k.status}</span></td>
       <td>${k.days_remaining !== null ? k.days_remaining + ' дн' : '-'}</td>
       <td>${k.activated_at ? new Date(k.activated_at).toLocaleDateString() : '-'}</td>
@@ -337,8 +337,8 @@ async function quickReactivate(id) {
   if (!confirm(`Реактивировать ключ #${id}?`)) return;
   const data = await api('/admin/activations');
   if (!data) return;
-  const key = data.activations.find(k => k.id === id);
-  if (key) await api('/admin/reactivate', { method: 'POST', body: JSON.stringify({ key_hash: key.key_hash }) });
+  const row = data.activations.find(k => k.id === id);
+  if (row) await api('/admin/reactivate', { method: 'POST', body: JSON.stringify({ key_hash: row.key_plain ? null : row.key_hash, key: row.key_plain }) });
   toast('Ключ реактивирован');
   loadStats(); loadKeys();
 }
@@ -347,8 +347,8 @@ async function quickDeactivate(id) {
   if (!confirm(`Деактивировать ключ #${id}?`)) return;
   const data = await api('/admin/activations');
   if (!data) return;
-  const key = data.activations.find(k => k.id === id);
-  if (key) await api('/admin/deactivate', { method: 'POST', body: JSON.stringify({ key_hash: key.key_hash }) });
+  const row = data.activations.find(k => k.id === id);
+  if (row) await api('/admin/deactivate', { method: 'POST', body: JSON.stringify({ key: row.key_plain }) });
   toast('Ключ деактивирован');
   loadStats(); loadKeys();
 }
@@ -357,8 +357,8 @@ async function quickExpire(id) {
   if (!confirm(`Сделать просроченным ключ #${id}?`)) return;
   const data = await api('/admin/activations');
   if (!data) return;
-  const key = data.activations.find(k => k.id === id);
-  if (key) await api('/admin/expire-key', { method: 'POST', body: JSON.stringify({ key_hash: key.key_hash }) });
+  const row = data.activations.find(k => k.id === id);
+  if (row) await api('/admin/expire-key', { method: 'POST', body: JSON.stringify({ key: row.key_plain }) });
   toast('Ключ просрочен');
   loadStats(); loadKeys();
 }

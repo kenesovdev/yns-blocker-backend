@@ -22,6 +22,7 @@ async function initDb() {
       CREATE TABLE IF NOT EXISTS activations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         key_hash TEXT NOT NULL UNIQUE,
+        key_plain TEXT,
         device_id TEXT,
         activated_at INTEGER,
         expires_at INTEGER,
@@ -30,6 +31,7 @@ async function initDb() {
       )
     `);
     try { db.run("ALTER TABLE activations ADD COLUMN duration_ms INTEGER"); } catch (e) {}
+    try { db.run("ALTER TABLE activations ADD COLUMN key_plain TEXT"); } catch (e) {}
 
     db.run(`CREATE TABLE IF NOT EXISTS blocked_devices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
